@@ -6,7 +6,7 @@
 
 ## Download and play
 
-[Download GHOST.COM](https://github.com/astrobleem/ghost-ship/raw/refs/heads/master/bin/GHOST.COM) (36 KB).
+[Download GHOST.COM](https://github.com/astrobleem/ghost-ship/releases/download/v1.0.0/GHOST.COM) (36 KB).
 
 - **DOS:** run `GHOST.COM` directly.
 - **Real-mode ELKS:** install [dos2elks](https://github.com/toncho11/w16_dos2elks), copy `GHOST.COM`, and run `dos2elks GHOST.COM`.
