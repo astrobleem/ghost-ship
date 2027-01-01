@@ -1,5 +1,5 @@
 /* Ghost Ship. Keep only changes to each deck in RAM. */
-#include <stdio.h>
+#include <stdarg.h>
 #include <string.h>
 #include "GAME.H"
 #include "PLANS.H"
@@ -21,6 +21,36 @@ static const Foe foes[] = {
     {'X', "Demos",        52,16,8,10}
 };
 static const int ranks[]={0,5,13,23,35,0};
+/* Tiles nothing can walk or see through. */
+static const unsigned char solid[LINK+DECKS]={0,1,1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1};
+
+/* Just enough of sprintf: %d %u %c %s, and a one-digit width for numbers. */
+char *form(char *out,const char *f,...)
+{
+    va_list ap;
+    char digits[6];
+    const char *p;
+    unsigned v;
+    int n,width;
+    char *o=out;
+    va_start(ap,f);
+    for(;*f;f++) {
+        if(*f!='%'){*o++=*f;continue;}
+        width=0;
+        if(*++f>='0'&&*f<='9')width=*f++-'0';
+        if(*f=='s'){for(p=va_arg(ap,const char *);*p;)*o++=*p++;continue;}
+        v=va_arg(ap,unsigned);
+        if(*f=='c'){*o++=(char)v;continue;}
+        if(*f=='d'&&(int)v<0){*o++='-';v=0u-v;}
+        n=0;
+        do digits[n++]=(char)('0'+v%10u);while((v/=10u)!=0);
+        while(width-->n)*o++=' ';
+        while(n)*o++=digits[--n];
+    }
+    va_end(ap);
+    *o=0;
+    return out;
+}
 char ship_glyph(int enemy) { return foes[enemy].mark; }
 int ship_ac(Game *s)
 {
@@ -64,8 +94,8 @@ int ship_locked(Game *s,int target)
 int ship_near(Game *s)
 {
     int x,y;
-    for(y=s->py-1;y<=s->py+1;y++)for(x=s->px-1;x<=s->px+1;x++)
-        if(inside(x,y)&&s->tile[y][x]==SEAM)return 1;
+    const unsigned char *t=&s->tile[s->py-1][s->px-1];
+    for(y=3;y;y--,t+=GW-3)for(x=3;x;x--)if(*t++==SEAM)return 1;
     return 0;
 }
 
@@ -82,9 +112,12 @@ const char *ship_goal(Game *s)
     switch(s->room) {
     case GANGWAY:
         if(!h->stone)return "Find L in the War Room on the left. It unlocks >2 and >4.";
-        return h->seal?"Take >4 to the hold. The brig is northwest.":
+        if(h->seal&&h->key)return "Seal and key in hand. Take >4, then >5 below the western bay.";
+        if(h->seal)return "Take >4 to the hold. The brig is northwest.";
+        return h->key?"Key in hand. Take >2. The captain's seal lies past the catapults.":
             ">2 Catapults for the captain's seal route. >4 Cargo for the brig key.";
     case CATAPULT:
+        if(h->seal)return "Take >3, then >4 to the Cargo Hold.";
         return h->token?"Take >3 to the Helm. A draft stirs on the upper left platform.":
             "Hunt T in the southeast for the helm token. Watch for cracked boards.";
     case HELM:
@@ -107,28 +140,33 @@ const char *ship_goal(Game *s)
 
 /* One cleared-cell bit per map position plus live actors and movable kegs.
    The current deck record stays frozen as the retry point until departure. */
-static void remember(Game *s)
+static void pack(Game *s,Deck *d)
 {
-    Deck *d=&s->ship.maps[s->room];
-    int x,y,n;
-    unsigned char *a;
+    /* One short loop for each layer: an 8086 has few registers to spare. */
+    const unsigned char *cell=s->tile[0],*end=cell+GH*GW,*hp=s->ship.hp[0];
+    unsigned char *a,*cleared=d->cleared,bit=1;
+    int n;
     memset(d,0,sizeof(*d));
     d->seen=1;
-    for(y=0;y<GH;y++)for(x=0;x<GW;x++) {
-        n=y*GW+x;
-        if(s->tile[y][x]==FLOOR)d->cleared[n/8]|=(unsigned char)(1u<<(n%8));
-        if(s->tile[y][x]>=LINK+NEST)d->open=1;
-        if(s->enemy[y][x]) {
-            a=d->actor[d->count++];
-            a[0]=(unsigned char)x;a[1]=(unsigned char)y;
-            a[2]=s->enemy[y][x];a[3]=s->ship.hp[y][x];
-        }
-        if(s->barrel[y][x]) {
-            a=d->keg[d->kegs++];
-            a[0]=(unsigned char)x;a[1]=(unsigned char)y;
-        }
+    while(cell<end) {
+        if(!*cell)*cleared|=bit; /* FLOOR */
+        else if(*cell>=LINK+NEST)d->open=1;
+        cell++;
+        bit<<=1;
+        if(!bit){bit=1;cleared++;}
+    }
+    for(cell=s->enemy[0],n=0;n<GH*GW;n++)if(cell[n]) {
+        a=d->actor[d->count++];
+        a[0]=(unsigned char)(n%GW);a[1]=(unsigned char)(n/GW);
+        a[2]=cell[n];a[3]=hp[n];
+    }
+    for(cell=s->barrel[0],n=0;n<GH*GW;n++)if(cell[n]) {
+        a=d->keg[d->kegs++];
+        a[0]=(unsigned char)(n%GW);a[1]=(unsigned char)(n/GW);
     }
 }
+
+static void remember(Game *s) { pack(s,&s->ship.maps[s->room]); }
 
 static int tile_for(char c,int open)
 {
@@ -152,25 +190,30 @@ static int tile_for(char c,int open)
     return FLOOR;
 }
 
-static void restore(Game *s)
+/* Lay out the current deck from its plan and a record of what changed. */
+static void unpack(Game *s,const Deck *d)
 {
     Ship *p=&s->ship;
-    Deck *d=&p->maps[s->room];
     int x,y,n,i;
-    unsigned char *a;
+    const unsigned char *a;
+    unsigned char *tile;
+    const char *plan;
     char c;
     memset(s->enemy,0,sizeof(s->enemy));
     memset(s->barrel,0,sizeof(s->barrel));
     memset(p->hp,0,sizeof(p->hp));
     memset(s->flash,0,sizeof(s->flash));
-    s->blasts=s->cleared=s->monsters=p->warning=0;
-    p->boss=s->room==KEEL;
-    p->hero=p->checkpoint;p->rng=p->entry_rng;p->turns=p->entry_turn;
-    s->px=p->entry_x;s->py=p->entry_y;
-    s->dx=s->px<12?1:s->px>17?-1:0;s->dy=s->dx?0:-1;
-    for(y=0;y<GH;y++)for(x=0;x<GW;x++) {
-        c=plans[s->room][y][x];n=y*GW+x;
-        s->tile[y][x]=(unsigned char)((d->cleared[n/8]&(1u<<(n%8)))?
+    s->blasts=s->cleared=s->monsters=0;
+    tile=s->tile[0];
+    for(y=0;y<GH;y++)for(x=0,plan=plans[s->room][y];x<GW;x++) {
+        /* Nine tiles in ten are one of these. */
+        while((c=*plan++)=='.'||c=='#'||c=='~') {
+            *tile++=(unsigned char)(c=='.'?FLOOR:c=='#'?WALL:WATER);
+            x++;
+        }
+        if(!c)break;
+        n=y*GW+x;
+        *tile++=(unsigned char)((d->cleared[n/8]&(1u<<(n%8)))?
             FLOOR:tile_for(c,d->open));
         if(d->seen)continue;
         if(c=='o')s->barrel[y][x]=1;
@@ -180,35 +223,97 @@ static void restore(Game *s)
             s->monsters++;
         }
     }
-    if(d->seen) {
-        for(i=0;i<d->count;i++) {
-            a=d->actor[i];
-            s->enemy[a[1]][a[0]]=a[2];
-            p->hp[a[1]][a[0]]=a[3];
-        }
-        s->monsters=d->count;
-        for(i=0;i<d->kegs;i++) {
-            a=d->keg[i];
-            s->barrel[a[1]][a[0]]=1;
-        }
-    } else remember(s);
+    if(!d->seen)return;
+    for(i=0;i<d->count;i++) {
+        a=d->actor[i];
+        s->enemy[a[1]][a[0]]=a[2];
+        p->hp[a[1]][a[0]]=a[3];
+    }
+    s->monsters=d->count;
+    for(i=0;i<d->kegs;i++) {
+        a=d->keg[i];
+        s->barrel[a[1]][a[0]]=1;
+    }
+}
+
+static void restore(Game *s)
+{
+    Ship *p=&s->ship;
+    Deck *d=&p->maps[s->room];
+    unpack(s,d);
+    p->warning=0;
+    p->boss=s->room==KEEL;
+    p->hero=p->checkpoint;p->rng=p->entry_rng;p->turns=p->entry_turn;
+    s->px=p->entry_x;s->py=p->entry_y;
+    s->dx=s->px<12?1:s->px>17?-1:0;s->dy=s->dx?0:-1;
+    if(!d->seen)remember(s);
     p->reply[0]=0;
-    sprintf(p->action,"%s. Checkpoint set. V opens your chart and character sheet.",deck_name(s->room));
+    form(p->action,"%s. Checkpoint set. V opens your chart and character sheet.",deck_name(s->room));
+}
+
+static const char magic[4]={'G','S','V','1'};
+static unsigned checksum(const Save *v)
+{
+    const unsigned char *b=(const unsigned char *)&v->hero,*end=(const unsigned char *)(v+1);
+    unsigned sum=0x5ea;
+    while(b<end)sum=(sum*33u+*b++)&65535u;
+    return sum;
+}
+
+void ship_save(Game *s,Save *v)
+{
+    Ship *p=&s->ship;
+    memset(v,0,sizeof(*v));
+    memcpy(v->magic,magic,sizeof(magic));
+    v->hero=p->hero;v->checkpoint=p->checkpoint;
+    memcpy(v->maps,p->maps,sizeof(v->maps));
+    pack(s,&v->here);
+    v->seed=p->seed;v->rng=p->rng;v->turns=p->turns;
+    v->entry_rng=p->entry_rng;v->entry_turn=p->entry_turn;
+    v->room=s->room;v->px=s->px;v->py=s->py;v->dx=s->dx;v->dy=s->dy;
+    v->boss=p->boss;v->warning=p->warning;v->fx=p->fx;v->fy=p->fy;
+    v->entry_x=p->entry_x;v->entry_y=p->entry_y;
+    v->cleared=s->cleared;v->retries=s->retries;
+    v->sum=checksum(v);
+}
+
+/* Refuses a damaged or foreign record and leaves the game untouched. */
+int ship_load(Game *s,const Save *v)
+{
+    Ship *p=&s->ship;
+    if(memcmp(v->magic,magic,sizeof(magic))||v->sum!=checksum(v)||
+       v->room<0||v->room>=DECKS||!inside(v->px,v->py))return 0;
+    if(!s)return 1;
+    memset(s,0,sizeof(*s));
+    p->active=1;
+    memcpy(p->maps,v->maps,sizeof(p->maps));
+    s->room=v->room;
+    unpack(s,&v->here);
+    p->hero=v->hero;p->checkpoint=v->checkpoint;
+    p->seed=v->seed;p->rng=v->rng;p->turns=v->turns;
+    p->entry_rng=v->entry_rng;p->entry_turn=v->entry_turn;
+    s->px=v->px;s->py=v->py;s->dx=v->dx;s->dy=v->dy;
+    p->boss=v->boss;p->warning=v->warning;p->fx=v->fx;p->fy=v->fy;
+    p->entry_x=v->entry_x;p->entry_y=v->entry_y;
+    s->cleared=v->cleared;s->monsters+=v->cleared;s->retries=v->retries;
+    p->cue=CUE_HATCH;
+    form(p->action,"Back aboard at turn %u. V opens your chart and character sheet.",p->turns);
+    return 1;
 }
 
 static void enter(Game *s,int room,int from)
 {
     Ship *p=&s->ship;
-    int x,y;
+    int at;
     char mark=from<0?'@':(char)('0'+from);
     if(from>=0)remember(s);
     s->room=room;
-    for(y=0;y<GH;y++)for(x=0;x<GW;x++)if(plans[room][y][x]==mark) {
-        p->entry_x=x;p->entry_y=y;
-    }
+    at=(int)((const char *)memchr(plans[room],mark,sizeof(plans[room]))-plans[room][0]);
+    p->entry_x=at%(GW+1);p->entry_y=at/(GW+1);
     if(!p->maps[room].seen)heal(s,room==KEEL?10:4);
     p->checkpoint=p->hero;p->entry_rng=p->rng;p->entry_turn=p->turns;
     restore(s);
+    p->cue|=CUE_HATCH;
 }
 
 void board_ship(Game *s,unsigned seed)
@@ -250,6 +355,7 @@ static void train(Game *s,int ch)
     Hero *h=&s->ship.hero;
     if(!h->skill){strcpy(s->ship.action,"Gain a level to train. V shows your progress.");return;}
     h->skill--;
+    s->ship.cue|=CUE_LEVEL;
     if(ch=='f') {
         h->sword++;strcpy(s->ship.action,"Fencing trained. +1 to hit and +1 melee damage.");
     } else if(ch=='p') {
@@ -262,7 +368,8 @@ static void train(Game *s,int ch)
 static void reveal(Game *s,int x,int y)
 {
     s->tile[y][x]=(unsigned char)tile_for(plans[s->room][y][x],1);
-    sprintf(s->ship.action,"A secret hatch slides open to the %s!",deck_name(s->tile[y][x]-LINK));
+    form(s->ship.action,"A secret hatch slides open to the %s!",deck_name(s->tile[y][x]-LINK));
+    s->ship.cue|=CUE_FOUND;
 }
 
 /* Explicit 16-bit wrap makes a recorded voyage portable to the host tests. */
@@ -274,10 +381,7 @@ static int die(Ship *p,int sides)
 
 static int hard_at(Game *s,int x,int y)
 {
-    int t;
-    if(!inside(x,y))return 1;
-    t=s->tile[y][x];
-    return t==WALL || t==WATER || t==SEAM || t==RUBBLE;
+    return !inside(x,y)||solid[s->tile[y][x]];
 }
 
 static int corner(Game *s,int x,int y,int dx,int dy)
@@ -289,18 +393,22 @@ static void wound(Game *s,int x,int y,int damage)
 {
     Ship *p=&s->ship;
     int kind=s->enemy[y][x];
+    p->cue|=CUE_HIT;
     if(damage<p->hp[y][x]) {
         p->hp[y][x]-=(unsigned char)damage;
         return;
     }
+    p->cue|=CUE_KILL;
     s->enemy[y][x]=p->hp[y][x]=0;
     s->cleared++;
     p->hero.xp+=kind>=BERSERKER?3:1;
     if(ship_next(s) && p->hero.xp>=ship_next(s)) {
         p->hero.level++;
         p->hero.skill++;
+        p->cue|=CUE_LEVEL;
         heal(s,6);
     }
+    if(kind>=BERSERKER)p->cue|=CUE_QUEST;
     if(kind==BATTLEMASTER) {
         p->hero.token=1;
         strcpy(p->action,"Battlemaster slain! His bronze token admits you to the Helm.");
@@ -315,7 +423,7 @@ static void wound(Game *s,int x,int y,int damage)
         p->warning=0;
         strcpy(p->action,"The crew turns to mist. The anchor chain runs out into the clouds.");
         strcpy(p->reply,"VOYAGE COMPLETE     R  Sail again     Q  Title     Esc  Quit");
-    } else sprintf(p->action,"%s falls.  %d damage.",foes[kind].name,damage);
+    } else form(p->action,"%s falls.  %d damage.",foes[kind].name,damage);
 }
 
 void ship_blast(Game *s,int x,int y)
@@ -327,7 +435,7 @@ void ship_blast(Game *s,int x,int y)
     damage+=die(&s->ship,6)+2+2*s->ship.hero.powder;
     if(s->enemy[y][x]==DEMOS)damage=(damage+1)/2;
     if(damage<s->ship.hp[y][x])
-        sprintf(s->ship.action,"Blast hits %s for %d.  %d HP left.",
+        form(s->ship.action,"Blast hits %s for %d.  %d HP left.",
             foes[s->enemy[y][x]].name,damage,s->ship.hp[y][x]-damage);
     wound(s,x,y,damage);
 }
@@ -338,14 +446,16 @@ static void melee(Game *s,int x,int y)
     const Foe *f=&foes[s->enemy[y][x]];
     int roll=die(p,20),bonus=p->hero.blade?6:4,sides=p->hero.blade?8:6,damage;
     bonus+=p->hero.sword+p->hero.ring;
+    p->hx=x;p->hy=y;
     if(roll==1 || (roll!=20 && roll+bonus<f->ac)) {
-        sprintf(p->action,"Miss! d20 %d + %d vs %s AC %d.  %d HP left.",
+        form(p->action,"Miss! d20 %d + %d vs %s AC %d.  %d HP left.",
             roll,bonus,f->name,f->ac,p->hp[y][x]);
+        p->cue|=CUE_MISS;
         return;
     }
     damage=die(p,sides)+(p->hero.blade?3:1)+p->hero.sword+p->hero.bracers*2;
     if(roll==20)damage+=die(p,sides);
-    sprintf(p->action,"%s d20 %d + %d vs %s AC %d.  %d damage, %d HP left.",
+    form(p->action,"%s d20 %d + %d vs %s AC %d.  %d damage, %d HP left.",
         roll==20?"Crit!":"Hit!",roll,bonus,f->name,f->ac,damage,p->hp[y][x]-damage);
     wound(s,x,y,damage);
 }
@@ -361,6 +471,7 @@ static int walk(Game *s,int dx,int dy)
     t=s->tile[y][x];
     if(t>=LINK) {
         if(ship_locked(s,t-LINK)) {
+            p->cue|=CUE_LOCKED;
             strcpy(p->action,t==LINK+HELM?"Locked. T on the Catapult Deck has the helm token.":
                 t==LINK+SMUGGLERS?"Locked. Bring both the brig key and the captain's seal.":
                 t==LINK+KEEL?"The two anchor chains hold this hatch shut.":
@@ -381,6 +492,7 @@ static int walk(Game *s,int dx,int dy)
         s->barrel[y][x]=0;s->barrel[by][bx]=1;
         strcpy(p->action,"The powder keg rolls across the planks.");
     }
+    if(t!=FLOOR)p->cue|=t==GEM||t==WHIP||t==POWDER||t==CHEST?CUE_ITEM:CUE_QUEST;
     switch(t) {
     case GEM: h->potions++;strcpy(p->action,"Healing draught. H restores 2d4 + 4 HP."); break;
     case WHIP: h->whips+=2;strcpy(p->action,"Two more whip sweeps. W strikes all adjacent foes."); break;
@@ -410,6 +522,7 @@ static int throw_bomb(Game *s)
     if(!p->hero.bombs) {
         if(inside(x+dx,y+dy)&&s->barrel[y+dy][x+dx]&&!corner(s,x,y,dx,dy)) {
             strcpy(p->action,"You spark the keg at arm's length.");
+            p->cue|=CUE_BOMB;p->bx=x+dx;p->by=y+dy;
             detonate(s,x+dx,y+dy);
             return 1;
         }
@@ -423,6 +536,7 @@ static int throw_bomb(Game *s)
         if(s->enemy[y][x]||s->barrel[y][x])break;
     }
     strcpy(p->action,"Boom! The hull shakes.");
+    p->cue|=CUE_BOMB;p->bx=x;p->by=y;
     detonate(s,x,y);
     return 1;
 }
@@ -434,6 +548,7 @@ static int sweep(Game *s)
     if(!p->hero.whips){strcpy(p->action,"No whip charges. Look for w.");return 0;}
     p->hero.whips--;
     strcpy(p->action,"Your whip cracks across the deck.");
+    p->cue|=CUE_WHIP;
     for(dy=-1;dy<=1;dy++)for(dx=-1;dx<=1;dx++) {
         x=s->px+dx;y=s->py+dy;
         if(!inside(x,y)||corner(s,s->px,s->py,dx,dy))continue;
@@ -452,20 +567,24 @@ int ship_danger(Game *s,int x,int y)
     return s->ship.warning && ab(x-s->ship.fx)+ab(y-s->ship.fy)<=1;
 }
 
-static void hurt(Hero *h,int n) { h->hp=h->hp>n ? h->hp-n : 0; }
+static void hurt(Ship *p,int n)
+{
+    if(n)p->cue|=CUE_HURT;
+    p->hero.hp=p->hero.hp>n?p->hero.hp-n:0;
+}
 
 static void swing(Ship *p,int kind,int ac)
 {
     const Foe *f=&foes[kind];
     int roll=die(p,20),damage;
     if(roll==1 || (roll!=20 && roll+f->bonus<ac)) {
-        sprintf(p->reply,"%s misses. d20 %d + %d vs AC %d.",f->name,roll,f->bonus,ac);
+        form(p->reply,"%s misses. d20 %d + %d vs AC %d.",f->name,roll,f->bonus,ac);
         return;
     }
     damage=die(p,f->die);
     if(roll==20)damage+=die(p,f->die);
-    hurt(&p->hero,damage);
-    sprintf(p->reply,"%s %s for %d. d20 %d + %d vs AC %d.",
+    hurt(p,damage);
+    form(p->reply,"%s %s for %d. d20 %d + %d vs AC %d.",
         f->name,roll==20?"crits":"hits",damage,roll,f->bonus,ac);
 }
 
@@ -473,74 +592,88 @@ static void flame(Game *s)
 {
     Ship *p=&s->ship;
     int save,damage;
+    p->cue|=CUE_FLAME;
     if(ship_danger(s,s->px,s->py)) {
         save=die(p,20)+3;
         damage=die(p,8)+2;
         if(save>=13)damage/=2;
         if(p->hero.charm)damage/=2;
-        hurt(&p->hero,damage);
-        sprintf(p->reply,"Flame strike! DEX %d vs 13. %s  You lose %d HP.",
+        hurt(p,damage);
+        form(p->reply,"Flame strike! DEX %d vs 13. %s  You lose %d HP.",
             save,save>=13?"Saved!":"Failed.",damage);
     } else strcpy(p->reply,"The planks turn to ash where you stood.");
     p->warning=0;
 }
 
-static const int vx[]={0,-1,1,0},vy[]={-1,0,0,1};
+/* North, west, east, south. Every deck is ringed with wall or sky, so a
+   neighbour of any cell an actor can stand on is still on the map. */
+static const int around[]={-GW,-1,1,GW};
 
 /* Shortest walking distance, so a guard hears you through a doorway but
    not across a sealed bulkhead. Use one field for all actors this turn. */
-static void distances(Game *s,unsigned char d[GH][GW])
+static void distances(Game *s,unsigned char *d)
 {
-    int q[GH*GW],head=0,tail=1,x,y,nx,ny,i;
+    const unsigned char *tile=s->tile[0],*keg=s->barrel[0];
+    int q[GH*GW],*head=q,*tail=q,at,to,i;
+    unsigned char next,limit=s->ship.boss?254:6;
     memset(d,255,GH*GW);
-    d[s->py][s->px]=0;
-    q[0]=s->py*GW+s->px;
+    at=s->py*GW+s->px;
+    d[at]=0;
+    *tail++=at;
     while(head<tail) {
-        x=q[head]%GW;y=q[head++]/GW;
-        if(d[y][x]>=6 && !s->ship.boss)continue;
+        at=*head++;
+        if(d[at]>=limit)continue;
+        next=(unsigned char)(d[at]+1);
         for(i=0;i<4;i++) {
-            nx=x+vx[i];ny=y+vy[i];
-            if(hard_at(s,nx,ny)||s->barrel[ny][nx]||d[ny][nx]!=255)continue;
-            d[ny][nx]=(unsigned char)(d[y][x]+1);
-            q[tail++]=ny*GW+nx;
+            to=at+around[i];
+            if(d[to]!=255||solid[tile[to]]||keg[to])continue;
+            d[to]=next;
+            *tail++=to;
         }
     }
 }
 
 static void enemies(Game *s)
 {
+    enum { END=(GH-1)*GW };
     Ship *p=&s->ship;
-    unsigned char d[GH][GW];
-    int x,y,i,nx,ny,kind,before=p->hero.hp,attacks=0;
+    unsigned char d[GH*GW],*foe=s->enemy[0],*hp=p->hp[0];
+    const unsigned char *tile=s->tile[0];
+    int at,to,i,kind,before=p->hero.hp,attacks=0;
     if(p->boss) {
         if(p->warning){flame(s);return;}
         if(p->boss==3) {
             p->boss=1;p->warning=1;p->fx=s->px;p->fy=s->py;
+            p->cue|=CUE_WARN;
             strcpy(p->reply,"Demos raises his hand. Move clear of ** before your turn ends!");
             return;
         }
         p->boss++;
     }
     distances(s,d);
-    for(y=1;y<GH-1 && p->hero.hp;y++)for(x=1;x<GW-1 && p->hero.hp;x++) {
-        kind=s->enemy[y][x];
-        if(!kind||d[y][x]==255)continue;
-        if(d[y][x]==1) {
+    foe[END]=1;             /* a watchman on the last row stops the search */
+    for(at=GW;p->hero.hp;at++) {
+        while(!foe[at])at++;
+        if(at>=END)break;
+        kind=foe[at];
+        if(d[at]==255)continue;
+        if(d[at]==1) {
             swing(p,kind,ship_ac(s));
             attacks++;
         } else if((p->turns&1)||kind==RIDER||kind==DEMOS) {
             for(i=0;i<4;i++) {
-                nx=x+vx[i];ny=y+vy[i];
-                if(d[ny][nx]>=d[y][x]||s->enemy[ny][nx]||s->tile[ny][nx]>=LINK)continue;
-                s->enemy[ny][nx]=(unsigned char)kind;
-                p->hp[ny][nx]=p->hp[y][x];
-                s->enemy[y][x]=p->hp[y][x]=0;
-                d[ny][nx]=255; /* cannot act twice */
+                to=at+around[i];
+                if(d[to]>=d[at]||foe[to]||tile[to]>=LINK)continue;
+                foe[to]=(unsigned char)kind;
+                hp[to]=hp[at];
+                foe[at]=hp[at]=0;
+                d[to]=255; /* cannot act twice */
                 break;
             }
         }
     }
-    if(attacks>1)sprintf(p->reply,"%d enemies attack. You lose %d HP.",attacks,before-p->hero.hp);
+    foe[END]=0;
+    if(attacks>1)form(p->reply,"%d enemies attack. You lose %d HP.",attacks,before-p->hero.hp);
 }
 
 void ship_key(Game *s,int ch,int scan)
@@ -551,9 +684,10 @@ void ship_key(Game *s,int ch,int scan)
     int spent=0,hp,x,y,level=h->level;
     input_reset(&in);
     input_key(&in,ch,scan);
+    p->cue=0;
     if(in.retry) {
         if(s->finished)board_ship(s,p->rng);
-        else restore(s);
+        else {restore(s);s->retries++;p->cue=CUE_HATCH;}
         return;
     }
     if(s->finished||!h->hp)return;
@@ -577,13 +711,15 @@ void ship_key(Game *s,int ch,int scan)
             h->potions--;
             heal(s,die(p,4)+4);
             heal(s,die(p,4));
-            sprintf(p->action,"You drink a draught and regain %d HP.",h->hp-hp);
+            form(p->action,"You drink a draught and regain %d HP.",h->hp-hp);
+            p->cue|=CUE_DRINK;
             spent=1;
         }
     } else if(ch=='.'||ch=='5')spent=1;
     if(spent!=1)return;
-    if(level!=h->level && !s->finished)
-        sprintf(p->action,"Level %d! +4 max HP. Train F fencing, P gunnery or T toughness.",h->level);
+    /* A boss's dying words name the prize. The hint row announces the level. */
+    if(level!=h->level && !(p->cue&CUE_QUEST))
+        form(p->action,"Level %d! +4 max HP. Train F fencing, P gunnery or T toughness.",h->level);
     p->turns++;
     if(!s->finished)enemies(s);
 }

@@ -183,7 +183,7 @@ void input_key(Input *in,int ch,int scan)
     if(scan==80||ch=='2'||ch=='m'||ch=='M'){in->dx=0;in->dy=1;}
     if(scan==71||ch=='7'||ch=='u'||ch=='U'){in->dx=-1;in->dy=-1;}
     if(scan==73||ch=='9'||ch=='o'||ch=='O'){in->dx=1;in->dy=-1;}
-    if(scan==79||ch=='1'){in->dx=-1;in->dy=1;}
+    if(scan==79||ch=='1'||ch=='n'||ch=='N'){in->dx=-1;in->dy=1;}
     if(scan==81||ch=='3'||ch==','){in->dx=1;in->dy=1;}
     if(ch==' '&&in->weapon!=2)in->weapon=1;
     if(ch=='w'||ch=='W')in->weapon=2;
@@ -222,10 +222,11 @@ void detonate(Game *s,int x,int y)
 {
     unsigned char qx[GW*GH+1],qy[GW*GH+1];
     int head=0,tail=1;
-    int cx,cy,dx,dy,nx,ny,dist,k,tx,ty,shield,t;
+    int cx,cy,dx,dy,nx,ny,dist,k,tx,ty,shield,t,wave=1,end=1;
     if(!inside(x,y))return;
     s->barrel[y][x]=0;qx[0]=x;qy[0]=y;
     while(head<tail) {
+        if(head==end){wave++;end=tail;} /* kegs lit by the last ring go next */
         cx=qx[head];cy=qy[head++];s->blasts=add(s->blasts,1,30000);
         for(dy=-2;dy<=2;dy++)for(dx=-2;dx<=2;dx++) {
             nx=cx+dx;ny=cy+dy;dist=(dx<0?-dx:dx)+(dy<0?-dy:dy);
@@ -237,9 +238,13 @@ void detonate(Game *s,int x,int y)
             }
             else if(hard(s->tile[cy][nx])||hard(s->tile[ny][cx]))shield=1;
             if(shield)continue;
-            s->flash[ny][nx]=4;
-            if(s->ship.active)ship_blast(s,nx,ny);
-            else if(s->enemy[ny][nx]){s->enemy[ny][nx]=0;s->cleared++;}
+            if(s->ship.active) {
+                if(!s->flash[ny][nx])s->flash[ny][nx]=(unsigned char)wave;
+                ship_blast(s,nx,ny);
+            } else {
+                s->flash[ny][nx]=4;
+                if(s->enemy[ny][nx]){s->enemy[ny][nx]=0;s->cleared++;}
+            }
             t=s->tile[ny][nx];if(t==RUBBLE)s->tile[ny][nx]=FLOOR;
             if(t==FOREST)ignite(s,nx,ny,2);
             if(s->barrel[ny][nx]) {
