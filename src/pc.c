@@ -36,7 +36,7 @@ extern void dos_idle(void);
 extern void halt(void);
 #pragma aux halt = "sti" "hlt";
 extern int dos_open(const char *name);
-#pragma aux dos_open = "mov ax,3d00h" "int 21h" "jnc ok" "mov ax,-1" "ok:" parm [dx] value [ax];
+#pragma aux dos_open = "mov ax,3d00h" "int 21h" "jnc ok" "neg ax" "ok:" parm [dx] value [ax];
 extern int dos_create(const char *name);
 #pragma aux dos_create = "mov ah,3ch" "xor cx,cx" "int 21h" "jnc ok" "mov ax,-1" "ok:" parm [dx] value [ax] modify [cx];
 extern int dos_read(int file,void *buf,unsigned n);
@@ -45,8 +45,10 @@ extern int dos_write(int file,const void *buf,unsigned n);
 #pragma aux dos_write = "mov ah,40h" "int 21h" "jnc ok" "mov ax,-1" "ok:" parm [bx] [dx] [cx] value [ax];
 extern int dos_close(int file);
 #pragma aux dos_close = "mov ah,3eh" "int 21h" "sbb ax,ax" parm [bx] value [ax];
-extern void dos_erase(const char *name);
-#pragma aux dos_erase = "mov ah,41h" "int 21h" parm [dx] modify [ax];
+extern int dos_erase(const char *name);
+#pragma aux dos_erase = "mov ah,41h" "int 21h" "jc bad" "xor ax,ax" "jmp done" "bad: neg ax" "done:" parm [dx] value [ax];
+extern int dos_rename(const char *from,const char *to);
+#pragma aux dos_rename = "push es" "push ds" "pop es" "mov ah,56h" "int 21h" "sbb ax,ax" "pop es" parm [dx] [di] value [ax];
 /* DOS puts its own handlers back when the program ends. */
 extern void dos_handler(unsigned char vector,const void *code);
 #pragma aux dos_handler = "mov ah,25h" "int 21h" parm [al] [dx] modify [ax];
@@ -405,29 +407,7 @@ void tune_tick(void)
 
 /* ---- The save file ---- */
 
-static const char file[]="GHOST.SAV";
-
-int save_read(Save *v)
-{
-    int f=dos_open(file),n;
-    if(f==-1)return 0;
-    n=dos_read(f,v,sizeof(*v));
-    dos_close(f);
-    return n==sizeof(*v)&&ship_load(0,v);
-}
-
-/* Read it back. A failed write on DOS 2 can claim to have worked. */
-int save_write(const Save *v)
-{
-    Save *check=(Save *)todo; /* big enough, and idle between pictures */
-    int f=dos_create(file),n;
-    if(f==-1)return 0;
-    n=dos_write(f,v,sizeof(*v));
-    if(dos_close(f)||n!=sizeof(*v))return 0;
-    return save_read(check)&&!memcmp(v,check,sizeof(*v));
-}
-
-void save_erase(void) { dos_erase(file); }
+#include "SAVE.H"
 
 /* Answer a write-protected disk ourselves instead of letting DOS print
    "Abort, Retry, Ignore" across the deck. */

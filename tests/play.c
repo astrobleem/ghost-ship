@@ -271,6 +271,47 @@ static void saves(void)
     puts("PASS  Save, tamper check and resume at each of 416 steps");
 }
 
+/* Structural, same-version sanity checks are separate from checksum
+   damage. No out-of-range record may change the destination game. */
+static void seal_fixture(Save *v)
+{
+    const unsigned char *p=(const unsigned char *)&v->hero,*end=(const unsigned char *)(v+1);
+    unsigned sum=0x5ea;
+    while(p<end)sum=(sum*33u+*p++)&65535u;
+    v->sum=sum;
+}
+static void invalid_record(void)
+{
+    static Save good,bad;
+    static Game other,unchanged;
+    int n;
+    board_ship(&game,42);
+    ship_save(&game,&good);
+    memset(&unchanged,0,sizeof(unchanged));
+    for(n=0;n<12;n++) {
+        bad=good;
+        switch(n) {
+        case 0:bad.hero.level=0;break;
+        case 1:bad.checkpoint.hp=MAX_HP+1;break;
+        case 2:bad.here.count=MAX_ACTORS+1;break;
+        case 3:bad.here.actor[0][2]=0;break;
+        case 4:bad.here.actor[0][3]=0;break;
+        case 5:bad.maps[GANGWAY].keg[0][0]=0;break;
+        case 6:bad.px=0;break;
+        case 7:bad.entry_y=0;break;
+        case 8:bad.dx=bad.dy=0;break;
+        case 9:bad.here.actor[1][0]=bad.here.actor[0][0];bad.here.actor[1][1]=bad.here.actor[0][1];break;
+        case 10:bad.warning=1;break;
+        case 11:bad.hero.chains=3;break;
+        }
+        seal_fixture(&bad);
+        other=unchanged;
+        assert(!ship_load(NULL,&bad)&&!ship_load(&other,&bad));
+        assert(!memcmp(&other,&unchanged,sizeof(other)));
+    }
+    puts("PASS  bounded structural validation before any saved state is installed");
+}
+
 /* The cues drive sound and animation. A few that are easy to break. */
 static void cues(void)
 {
@@ -344,6 +385,7 @@ int main(void)
     voyage();
     safeguards();
     saves();
+    invalid_record();
     cues();
     classic();
     return 0;

@@ -1,5 +1,6 @@
 /* Ghost Ship. Keep only changes to each deck in RAM. */
 #include <stdarg.h>
+#include <limits.h>
 #include <string.h>
 #include "GAME.H"
 #include "PLANS.H"
@@ -277,13 +278,96 @@ void ship_save(Game *s,Save *v)
     v->sum=checksum(v);
 }
 
+/* The rules assume interior coordinates, bounded live actors and a
+   sane hero. Validate the complete simulated state before unpacking. */
+static int interior(int x,int y)
+{
+    return x>0&&x<GW-1&&y>0&&y<GH-1;
+}
+static int bounded(int n,int max) { return n>=0&&n<=max; }
+static int valid_hero(const Hero *h)
+{
+    if(h->level<1||h->level>5||!bounded(h->hp,MAX_HP+4*(h->level-1))||
+       !bounded(h->xp,3*MAX_ACTORS*DECKS)||h->xp<ranks[h->level-1]||
+       (ranks[h->level]&&h->xp>=ranks[h->level])||
+       !bounded(h->skill,4)||!bounded(h->sword,4)||!bounded(h->powder,4)||
+       !bounded(h->guard,4)||h->skill+h->sword+h->powder+h->guard!=h->level-1||
+       !bounded(h->bombs,255)||!bounded(h->whips,255)||!bounded(h->potions,255)||
+       !bounded(h->chains,2)||!bounded(h->finds,CHESTS))return 0;
+    return bounded(h->blade,1)&&bounded(h->plate,1)&&bounded(h->stone,1)&&
+       bounded(h->token,1)&&bounded(h->seal,1)&&bounded(h->key,1)&&
+       bounded(h->charm,1)&&bounded(h->bracers,1)&&bounded(h->ring,1)&&bounded(h->cloak,1);
+}
+static int record_tile(const Deck *d,int room,int x,int y)
+{
+    int n=y*GW+x;
+    char c=plans[room][y][x];
+    if(c!='.'&&c!='#'&&c!='~'&&(d->cleared[n/8]&(1u<<(n%8))))return FLOOR;
+    return tile_for(c,d->open);
+}
+static int taking_cell(const Deck *d,int x,int y)
+{
+    int i;
+    for(i=0;i<d->count;i++)if(d->actor[i][0]==x&&d->actor[i][1]==y)return 1;
+    for(i=0;i<d->kegs;i++)if(d->keg[i][0]==x&&d->keg[i][1]==y)return 1;
+    return 0;
+}
+static int valid_deck(const Deck *d,int room)
+{
+    int i,j,x,y,t;
+    const unsigned char *a,*b;
+    if(d->count>MAX_ACTORS||d->kegs>MAX_ACTORS||d->seen>1||d->open>1)return 0;
+    if(!d->seen) {
+        if(d->count||d->kegs||d->open)return 0;
+        for(i=0;i<sizeof(d->cleared);i++)if(d->cleared[i])return 0;
+        return 1;
+    }
+    for(i=0;i<d->count;i++) {
+        a=d->actor[i];x=a[0];y=a[1];
+        if(!interior(x,y)||a[2]<HUNTER||a[2]>DEMOS||!a[3]||a[3]>foes[a[2]].hp)return 0;
+        t=record_tile(d,room,x,y);
+        if(solid[t]||t>=LINK)return 0;
+        for(j=0;j<i;j++){b=d->actor[j];if(b[0]==x&&b[1]==y)return 0;}
+    }
+    for(i=0;i<d->kegs;i++) {
+        a=d->keg[i];x=a[0];y=a[1];
+        if(!interior(x,y)||record_tile(d,room,x,y)!=FLOOR)return 0;
+        for(j=0;j<d->count;j++){b=d->actor[j];if(b[0]==x&&b[1]==y)return 0;}
+        for(j=0;j<i;j++){b=d->keg[j];if(b[0]==x&&b[1]==y)return 0;}
+    }
+    return 1;
+}
+static int valid_save(const Save *v)
+{
+    int i,r=v->room,x=v->entry_x,y=v->entry_y;
+    char ch;
+    if(r<0||r>=DECKS||!interior(v->px,v->py)||!interior(x,y)||
+       v->dx<-1||v->dx>1||v->dy<-1||v->dy>1||(!v->dx&&!v->dy)||
+       !bounded(v->warning,1)||v->retries<0||
+       !valid_hero(&v->hero)||!valid_hero(&v->checkpoint))return 0;
+    if(r==KEEL?(v->boss<1||v->boss>3):v->boss!=0)return 0;
+    if(v->warning&&(r!=KEEL||v->boss!=1||!interior(v->fx,v->fy)))return 0;
+    if(!v->warning&&(v->fx||v->fy)&&!interior(v->fx,v->fy))return 0;
+#if UINT_MAX > 65535u
+    if(v->seed>65535u||v->rng>65535u||v->entry_rng>65535u)return 0;
+#endif
+    for(i=0;i<DECKS;i++)if(!valid_deck(&v->maps[i],i))return 0;
+    if(!v->maps[r].seen||!v->here.seen||!valid_deck(&v->here,r)||
+       !bounded(v->cleared,MAX_ACTORS-v->here.count))return 0;
+    ch=plans[r][y][x];
+    if(ch!='@'&&(ch<'0'||ch>='0'+DECKS))return 0;
+    if(solid[record_tile(&v->maps[r],r,x,y)]||taking_cell(&v->maps[r],x,y)||
+       solid[record_tile(&v->here,r,v->px,v->py)]||taking_cell(&v->here,v->px,v->py))return 0;
+    return 1;
+}
+
 /* Refuses a damaged or foreign record and leaves the game untouched. */
 int ship_load(Game *s,const Save *v)
 {
-    Ship *p=&s->ship;
-    if(memcmp(v->magic,magic,sizeof(magic))||v->sum!=checksum(v)||
-       v->room<0||v->room>=DECKS||!inside(v->px,v->py))return 0;
+    Ship *p;
+    if(memcmp(v->magic,magic,sizeof(magic))||v->sum!=checksum(v)||!valid_save(v))return 0;
     if(!s)return 1;
+    p=&s->ship;
     memset(s,0,sizeof(*s));
     p->active=1;
     memcpy(p->maps,v->maps,sizeof(p->maps));
