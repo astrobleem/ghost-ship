@@ -1,40 +1,24 @@
 # Ghost Ship
 
-**Episode I** is an eight-deck, turn-based dungeon adventure for 8086-era DOS PCs and ELKS. Board a haunted warship, fight its crew, uncover hidden passages, collect loot, and take the Soulblade from Demos.
+<a href="art/cover.png"><img src="art/cover.png" width="300" alt="Ghost Ship box art"></a>
 
-![Ghost Ship title](docs/title.png)
+A haunted warship drifts above the clouds. Board it, battle its ghostly crew, find hidden passages, and take the Soulblade from Demos. An eight-deck, turn-based dungeon adventure for 8086-era DOS PCs and real-mode ELKS.
 
 ## Download and play
 
-[Download GHOST.COM](https://github.com/astrobleem/ghost-ship/releases/download/v1.0.0/GHOST.COM) (36 KB).
+- [Download GHOST.COM](https://github.com/astrobleem/ghost-ship/releases/latest/download/GHOST.COM) (36 KB)
+- [Instruction manual](MANUAL.md) ([PDF](MANUAL.PDF) | [DOS text](MANUAL.TXT))
+- [Release downloads](https://github.com/astrobleem/ghost-ship/releases/latest)
 
-- **DOS:** run `GHOST.COM` directly.
-- **Real-mode ELKS:** install [dos2elks](https://github.com/toncho11/w16_dos2elks), copy `GHOST.COM`, and run `dos2elks GHOST.COM`.
+**DOS:** run `GHOST.COM` directly. **ELKS:** install [dos2elks](https://github.com/toncho11/w16_dos2elks), copy `GHOST.COM`, and run `dos2elks GHOST.COM`.
 
-At the title, press **D** for a short live tutorial (any key returns to the title), or **1/Enter** to start a new voyage.
+Press **D** for a short live tutorial (any key returns to the title), or **1/Enter** to start your voyage.
 
-## Controls
-
-| Key | Action |
-|---|---|
-| Arrows / numpad / I J K M | Move or bump a foe to attack |
-| 7 / 9 / 1 / 3 | Diagonal movement |
-| Space / W | Throw grenade / sweep with whip |
-| H / . or 5 | Heal / wait |
-| S | Search beside cracked boards |
-| V | Chart, quest log and training |
-| F / P / T | Train fencing, gunnery or toughness |
-| R | Retry deck; after victory, new voyage |
-| ? / Q / Esc | Guide / title / quit |
-
-Chests contain randomized equipment and supplies; explore both secret rooms and train up to level five. Progress persists within a voyage, not across sessions.
-
+![Ghost Ship title](docs/title.png)
 ![The Great Gangway](docs/ship.png)
 
 ## Build
 
 Use Open Watcom v2 with the 16-bit DOS target. Set `WATCOM` and run `./build.sh` (Linux) or `build.ps1` with Watcom on PATH (Windows). The result is `bin/GHOST.COM`.
-
-Gameplay is verified in DOS and real-mode ELKS emulation, and the game is playable on real vintage PC hardware.
 
 GPLv3; see [LICENSE](LICENSE).

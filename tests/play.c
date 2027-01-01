@@ -6,7 +6,7 @@
 #include "PLANS.H"
 
 static Game game,checkpoint;
-/* Check that none of the episode screens needs clipping or the last row. */
+/* Check that none of the game screens needs clipping or the last row. */
 void text(int x,int y,const char *s,int color)
 {
     assert(x>=0 && x+(int)strlen(s)<=80);
@@ -109,6 +109,7 @@ static void voyage(void)
     fclose(f);
     for(i=0;i<DECKS;i++)assert(p->maps[i].seen);
     assert(n==417 && visits==9 && bombs==19 && searches==2);
+    assert(!strncmp(p->reply,"VOYAGE COMPLETE",15));
     assert(game.finished && p->turns==404 && h->hp==40 && ship_maxhp(&game)==42);
     assert(h->level==5 && h->xp==42 && !h->skill && h->finds==8);
     assert(h->sword==2 && h->guard==1 && h->powder==1);

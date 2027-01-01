@@ -1,4 +1,4 @@
-/* All episode screens use one 80x24 dirty-cell writer. */
+/* All game screens use one 80x24 dirty-cell writer. */
 #include <stdio.h>
 #include "GAME.H"
 
@@ -40,7 +40,6 @@ void title_screen(void)
     rule(1);
     text(3,1," GHOST SHIP ",15);
     for(i=0;i<17;i++)text(2,i+4,rig[i],i<2?14:i<10?11:i<13?6:3);
-    text(42,3,"E P I S O D E   I",14);
     stroke[40]=0;
     for(i=0;i<4;i++) {
         for(j=0;j<40;j++) {

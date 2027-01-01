@@ -314,7 +314,7 @@ static void wound(Game *s,int x,int y,int damage)
         s->finished=1;
         p->warning=0;
         strcpy(p->action,"The crew turns to mist. The anchor chain runs out into the clouds.");
-        strcpy(p->reply,"EPISODE I COMPLETE     R  Sail again     Q  Title     Esc  Quit");
+        strcpy(p->reply,"VOYAGE COMPLETE     R  Sail again     Q  Title     Esc  Quit");
     } else sprintf(p->action,"%s falls.  %d damage.",foes[kind].name,damage);
 }
 
