@@ -71,7 +71,7 @@ void title_screen(const Save *v)
     text(47,16,"?   Field guide",SKY|11);
     if(bell>=0)text(47,17,bell?"B   Sound is on":"B   Sound is off",SKY|11);
     text(47,bell>=0?18:17,"Esc Quit",SKY|11);
-    text(61,19,"Zone 018  /  Muse",SKY|3);
+    text(52,19,"Based on StrangeMUD / Muse",SKY|3);
 }
 
 void guide_screen(void)
