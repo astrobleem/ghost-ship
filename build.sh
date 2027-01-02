@@ -10,9 +10,15 @@ fi
 export INCLUDE="$WATCOM/h"
 cd "$(dirname "$0")"
 mkdir -p build bin
-cp src/room.c src/game.c src/ship.c src/deck.c src/GAME.H src/PLANS.H build/
+cp src/*.c src/*.H build/
 (
     cd build
-    wcl -bt=dos -0 -mt -l=com -os -s -k4096 -fe=GHOST.COM -fm=ghost.map room.c game.c ship.c deck.c
+    # -zm gives each function its own segment, so the linker can drop the
+    # ones a standalone Ghost Ship never calls.
+    for f in room game ship deck pc; do
+        wcc -q -bt=dos -0 -ms -os -s -zm -wx "$f.c"
+    done
+    wlink option quiet, eliminate, stack=4096, map=ghost.map \
+        system com name GHOST.COM file room, game, ship, deck, pc
 )
 cp build/GHOST.COM bin/GHOST.COM
