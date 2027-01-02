@@ -106,7 +106,7 @@ def pdf():
         ('Q','Title. Press C there to return to your voyage.'),
         ('Esc','Save the voyage and quit.')])
     head('Put in to port')
-    p('Esc writes GHOST.SAV in the current directory, and C on the title takes you back to the same step. There is one save, deleted when you win. Leave the disk writable.')
+    p('Esc writes GHOST.SAV in the current directory, and C on the title takes you back to the same step. The save before it is kept as GHOST.BAK, in case GHOST.SAV is damaged. Both are deleted when you win. Leave the disk writable.')
     c.showPage()
     page(3,'Read the deck','Look at the chart. Know your crew.')
     p('You are @, with an arrow showing your aim. The top line shows HP, armor class (AC), level and XP. Supplies, aim and turns are below. Objectives and combat results appear at the bottom. Each dot on the deck is one tile.')

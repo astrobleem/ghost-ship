@@ -79,7 +79,7 @@ Press **R** to restore the current deck and your supplies to the moment you arri
 
 ## Put in to port
 
-**Esc** saves your voyage in `GHOST.SAV`, in the current directory, and quits. Next time, press **C** on the title to carry on from the same step. There is one save, and it is deleted when you win. Leave the disk writable: if the file cannot be written, the game says so and lets you stay aboard.
+**Esc** saves your voyage in `GHOST.SAV`, in the current directory, and quits. Next time, press **C** on the title to carry on from the same step. There is one voyage to a directory. The save before the latest one is kept as `GHOST.BAK`, and **C** uses it if `GHOST.SAV` is missing or damaged. Both are deleted when you win. Leave the disk writable, with about 6 KB free: if the file cannot be written, the game says so, keeps your earlier save and lets you stay aboard.
 
 ## Switches
 
